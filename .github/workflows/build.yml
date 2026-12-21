@@ -1,0 +1,36 @@
+name: Build EWS-4
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, name: macOS-universal }
+          - { os: windows-2022, name: Windows-x64 }
+          - { os: ubuntu-24.04, name: Linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev xvfb
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DEWS_COPY=OFF
+      - run: cmake --build build --config Release --parallel 4
+      - name: Tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a build/EwsTests_artefacts/Release/EwsTests
+      - name: Tests (macOS, Windows)
+        if: runner.os != 'Linux'
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Apple AU validation
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/EWS4_artefacts/Release/AU/EWS-4.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu Ews4 Ewsa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EWS-4-${{ matrix.name }}
+          path: build/EWS4_artefacts/Release
