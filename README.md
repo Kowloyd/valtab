@@ -6,7 +6,7 @@ Sintisajzer sa četiri engine-a (Organic, Spectral, Texture, Mutation) u C++20 /
 
 ### Način 1: GitHub ga kompajlira umjesto vas (ne treba ništa instalirati)
 1. Napravite novi repozitorijum na GitHubu i ubacite sadržaj ovog foldera, uključujući skriveni folder `.github`.
-2. Otvorite karticu **Actions** i pokrenite "Build EWS-4", ako već nije krenuo sam.
+2. Otvorite karticu **Actions**, izaberite "Build EWS-4" i kliknite **Run workflow**. Build se nikad ne pokreće sam.
 3. Kad završi, na dnu te stranice preuzmite `EWS-4-macOS-universal`, `EWS-4-Windows-x64` ili `EWS-4-Linux-x64`.
 
 ### Način 2: na svom računaru
