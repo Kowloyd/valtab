@@ -137,14 +137,24 @@ void EwsProcessor::ensureResources()
             samples[(size_t)i]->publish (Sample::factory (i));
             changed = true;
         }
+    std::shared_ptr<const juce::AudioBuffer<float>> userImpulse;
+    double userRate = 48000;
+    int userStamp = 0;
+    {
+        const juce::ScopedLock l (assetLock);
+        userImpulse = irAudio;
+        userRate = irAudioRate;
+        userStamp = irAudioStamp;
+    }
+    const bool fromFile = value (P::IrUser) > 0.5f && userImpulse != nullptr;
     for (int s = 0; s < 8; ++s)
         if ((int)value (P::gfx (s, P::FxType)) == 19)
         {
-            const float a = value (P::gfx (s, P::Fx1)), b = value (P::gfx (s, P::Fx2)), c = value (P::gfx (s, P::Fx3)),
-                        key = 1 + std::round (a * 50) + 64 * std::round (b * 50) + 4096 * std::round (c * 50);
+            const float a = value (P::gfx (s, P::Fx1)), b = value (P::gfx (s, P::Fx2)), c = value (P::gfx (s, P::Fx3));
+            const double key = 1 + std::round (a * 50) + 64 * std::round (b * 50) + 4096 * std::round (c * 50) + (fromFile ? 1e6 * (1 + userStamp) : 0);
             if (key != irKey[s] || irRate != sr)
             {
-                irs[(size_t)s]->publish (ImpulseResponse::make (a, b, c, sr));
+                irs[(size_t)s]->publish (fromFile ? ImpulseResponse::fromAudio (*userImpulse, userRate, a, b, c, sr) : ImpulseResponse::make (a, b, c, sr));
                 irKey[s] = key;
             }
         }
@@ -213,6 +223,34 @@ void EwsProcessor::importTable (int slot, const File& file, WaveImport::Method m
         userTable[slot].path = file.getFullPathName();
     }
     setStatus (file.getFileName() + ": " + String (n) + " frames in User " + String (slot + 1));
+}
+void EwsProcessor::importIR (const File& file)
+{
+    auto b = std::make_shared<juce::AudioBuffer<float>>();
+    double r = 0;
+    String err;
+    if (! WaveImport::loadAudio (file, *b, r, err))
+    {
+        {
+            const juce::ScopedLock l (assetLock);
+            userIR = { file.getFullPathName(), file.getFileNameWithoutExtension(), err };
+        }
+        setStatus (err);
+        ++assetStamp;
+        return;
+    }
+    if (b->getNumSamples() > (int)(r * 12)) // a reverb tail longer than 12 s is almost certainly not an impulse
+        b->setSize (b->getNumChannels(), (int)(r * 12), true);
+    {
+        const juce::ScopedLock l (assetLock);
+        irAudio = b;
+        irAudioRate = r;
+        ++irAudioStamp;
+        userIR = { file.getFullPathName(), file.getFileNameWithoutExtension(), {} };
+    }
+    setStatus ("Impulse " + file.getFileName() + ": " + String (b->getNumSamples() / r, 2) + " s, " + String (b->getNumChannels()) + " ch");
+    ensureResources();
+    ++assetStamp;
 }
 void EwsProcessor::importSample (int slot, const File& file)
 {
@@ -376,6 +414,14 @@ static bool unpackFloats (const String& t, std::vector<float>& d)
     return true;
 }
 
+static ValueTree modDestById (const Snapshot& s)
+{
+    ValueTree md ("ModDest");
+    for (int r = 0; r < 32; ++r)
+        if (const int d = (int)s[P::mat (r, P::MxDst)]; d > 0)
+            md.setProperty ("r" + String (r), P::defs()[(size_t)P::modDestParams()[(size_t)d]].id, nullptr);
+    return md;
+}
 ValueTree EwsProcessor::saveState()
 {
     // Tables that exist only in memory (auditioned variations) get a file the moment something refers to them.
@@ -401,7 +447,7 @@ ValueTree EwsProcessor::saveState()
         }
     }
     ValueTree t ("EWS4");
-    t.setProperty ("version", 1, nullptr);
+    t.setProperty ("version", 2, nullptr);
     t.setProperty ("name", presetName, nullptr);
     const auto now = capture();
     ValueTree p ("Params");
@@ -409,6 +455,7 @@ ValueTree EwsProcessor::saveState()
         if (std::fabs (now[i] - P::defs()[(size_t)i].def) > 1e-7f)
             p.setProperty (P::defs()[(size_t)i].id, now[i], nullptr);
     t.addChild (p, -1, nullptr);
+    t.addChild (modDestById (now), -1, nullptr);
     t.setProperty ("arrays", packFloats (now.a.data(), now.a.size()), nullptr);
     for (int k = 0; k < 4; ++k)
         if (scenes[k].filled)
@@ -423,13 +470,14 @@ ValueTree EwsProcessor::saveState()
                 if (std::fabs (s[i] - P::defs()[(size_t)i].def) > 1e-7f)
                     q.setProperty (P::defs()[(size_t)i].id, s[i], nullptr);
             c.addChild (q, -1, nullptr);
+            c.addChild (modDestById (s), -1, nullptr);
             t.addChild (c, -1, nullptr);
         }
     {
         const juce::ScopedLock l (assetLock);
-        for (int k = 0; k < 8; ++k)
+        for (int k = 0; k < 9; ++k)
         {
-            const auto& a = k < 4 ? userTable[k] : userSample[k - 4];
+            const auto& a = assetAt (k);
             if (a.path.isEmpty())
                 continue;
             ValueTree c ("Asset");
@@ -463,6 +511,11 @@ void EwsProcessor::loadState (const ValueTree& t)
                     s.set (k, x);
             }
         }
+        // Destinations are stored by parameter ID as well, so a later version with more parameters still finds them.
+        if (const auto md = n.getChildWithName ("ModDest"); md.isValid())
+            for (int r = 0; r < 32; ++r)
+                if (md.hasProperty ("r" + String (r)))
+                    s.set (P::mat (r, P::MxDst), (float)P::destForParam (P::find (md["r" + String (r)].toString())));
         std::vector<float> d;
         if (unpackFloats (n["arrays"].toString(), d))
             for (size_t i = 0; i < std::min (d.size(), s.a.size()); ++i)
@@ -485,14 +538,14 @@ void EwsProcessor::loadState (const ValueTree& t)
         if (c.hasType ("Asset"))
         {
             const int k = c["slot"];
-            if (k < 0 || k >= 8)
+            if (k < 0 || k >= 9)
                 continue;
             const String path = c["path"].toString();
             File f = File::isAbsolutePath (path) ? File (path) : File();
             if (! f.existsAsFile())
             {
                 const auto alt = userDir()
-                                     .getChildFile (k < 4 ? "Wavetables" : "Samples")
+                                     .getChildFile (k < 4 ? "Wavetables" : k < 8 ? "Samples" : "Impulses")
                                      .getChildFile (path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false));
                 if (alt.existsAsFile())
                     f = alt;
@@ -501,13 +554,15 @@ void EwsProcessor::loadState (const ValueTree& t)
             {
                 if (k < 4)
                     importTable (k, f, WaveImport::Method::windows);
-                else
+                else if (k < 8)
                     importSample (k - 4, f);
+                else
+                    importIR (f);
             }
             else
             {
                 const juce::ScopedLock l (assetLock);
-                (k < 4 ? userTable[k] : userSample[k - 4]) = Asset { path, c["name"].toString(), "Missing file" };
+                assetAt (k) = Asset { path, c["name"].toString(), "Missing file" };
                 statusText = "Missing: " + c["name"].toString() + " - use Relink";
                 ++statusStamp;
             }
@@ -542,6 +597,12 @@ void EwsProcessor::prepareToPlay (double rate, int block)
     for (auto& f : gfx)
         f.prepare (rate, true);
     spectral.prepare();
+    for (auto& x : engineSpectral)
+        x.prepare();
+    for (auto& e : busDelay)
+        for (auto& c : e)
+            c.assign ((size_t)SpectralFx::latency, 0.0f);
+    busDelayW = 0;
     globalFilter.reset();
     master.prepare (rate);
     voices.prepare();
@@ -556,7 +617,7 @@ void EwsProcessor::prepareToPlay (double rate, int block)
     std::fill (std::begin (voices.shared.chanPress), std::end (voices.shared.chanPress), 0.0f);
     std::fill (std::begin (voices.shared.chanSlide), std::end (voices.shared.chanSlide), 0.0f);
     std::fill (std::begin (voices.shared.polyAT), std::end (voices.shared.polyAT), 0.0f);
-    wantLatency = value (P::SxMode) > 0.5f ? SpectralFx::latency : 0;
+    wantLatency = latencyFor ([this] (int i) { return value (i); });
     setLatencySamples (wantLatency);
 }
 void EwsProcessor::reset()
@@ -771,6 +832,7 @@ void EwsProcessor::renderTick (float* L, float* R, int n)
 
     auto& s = voices.shared;
     s.base = smooth.data();
+    s.gp = gp.data();
     s.src = src;
     s.mods = active;
     s.numMods = numActive;
@@ -788,10 +850,22 @@ void EwsProcessor::renderTick (float* L, float* R, int n)
     const FxShared fs { sr, (float)bpm, (int)gp[P::Quality] };
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
+    const bool anySpectral = gp[P::esx (0, P::EMode)] > 0.5f || gp[P::esx (1, P::EMode)] > 0.5f || gp[P::esx (2, P::EMode)] > 0.5f || gp[P::esx (3, P::EMode)] > 0.5f;
     for (int e = 0; e < 4; ++e)
     {
         for (int q = 0; q < 3; ++q)
             efx[e * 3 + q].process (fs, gp.data() + P::efx (e, q, 0), nullptr, bl[e], br[e], n);
+        // While any engine runs its own spectral process, the other buses are delayed by the same amount to stay aligned.
+        const int sm = (int)gp[(size_t)P::esx (e, P::EMode)];
+        engineSpectral[e].process (anySpectral ? sm : 0, gp[(size_t)P::esx (e, P::EAmt)], gp[(size_t)P::esx (e, P::EParam)], gp[(size_t)P::esx (e, P::EMix)], sr, bl[e], br[e], n);
+        if (anySpectral && sm == 0)
+            for (int c = 0; c < 2; ++c)
+            {
+                float* x = c == 0 ? bl[e] : br[e];
+                auto& d = busDelay[e][(size_t)c];
+                for (int i = 0, w = busDelayW; i < n; ++i, w = (w + 1) & (SpectralFx::latency - 1))
+                    std::swap (x[i], d[(size_t)w]);
+            }
         float pk = 0;
         for (int i = 0; i < n; ++i)
         {
@@ -803,6 +877,7 @@ void EwsProcessor::renderTick (float* L, float* R, int n)
         const float o = lv.load (std::memory_order_relaxed);
         lv.store (std::max (pk, o * (1 - dt * 6)), std::memory_order_relaxed);
     }
+    busDelayW = (busDelayW + n) & (SpectralFx::latency - 1);
     globalFilter.process ((int)gp[P::GType], gp[P::GCut], gp[P::GRes], 0, (float)sr, L, R, n);
     spectral.process ((int)gp[P::SxMode], gp[P::SxAmt], gp[P::SxParam], gp[P::SxMix], sr, L, R, n);
     if (gp[P::FxPar] < 0.5f)
@@ -980,7 +1055,7 @@ void EwsProcessor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffer
     }
     for (int i = 0; i < P::matStart; ++i)
         tele.live[(size_t)i].store (gp[(size_t)i], std::memory_order_relaxed);
-    wantLatency = target[P::SxMode] > 0.5f ? SpectralFx::latency : 0;
+    wantLatency = latencyFor ([this] (int i) { return target[(size_t)i]; });
     sampleClock += N;
     ++epoch.n;
 }

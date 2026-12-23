@@ -17,6 +17,7 @@ struct VoiceShared
 {
     EngineContext ctx;
     const float* base = nullptr;
+    const float* gp = nullptr; // all parameters after global modulation
     const float* src = nullptr;
     const ActiveMod* mods = nullptr;
     int numMods = 0;
@@ -74,6 +75,9 @@ private:
     Declick declick[4];
     float gainZ[4] = {}, panL[4] = {}, panR[4] = {}, discreteZ[4] = {}, seqGateZ = 1;
     float vp[P::kNumVoiceParams];
-    bool engineLive[4] = {}, sliding = false;
+    bool engineLive[4] = {}, sliding = false, lfoFresh = true;
+    float lfoPh[4] = {}, lfoY[4] = {}, fbRing[4][2][64] = {};
+    int64_t lfoCyc[4] = {};
+    int fbW = 0;
     uint32_t seed = 1;
 };

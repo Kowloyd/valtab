@@ -9,6 +9,9 @@ struct ImpulseResponse
     int parts = 0;
     std::vector<std::complex<float>> spec[2];
     static std::unique_ptr<ImpulseResponse> make (float length, float tone, float density, double sr);
+    /** From an impulse file: length trims it (with a fade), tone darkens it, width scales the side signal. At most 3.9 s. */
+    static std::unique_ptr<ImpulseResponse> fromAudio (const juce::AudioBuffer<float>&, double fileRate, float length, float tone, float width, double sr);
+    static std::unique_ptr<ImpulseResponse> partition (std::vector<float> (&h)[2], int n);
 };
 struct FxShared
 {

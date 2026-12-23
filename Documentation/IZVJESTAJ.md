@@ -1,47 +1,42 @@
-# Izvještaj o razvoju, verzija 0.1.0
+# Izvještaj o razvoju, verzija 1.0.0
 
-Prvi funkcionalan prototip iz tačke 25 specifikacije, plus veći dio faza 2-14.
+Sve faze iz specifikacije su implementirane u kodu. Ostaje da se kod prvi put kompajlira na macOS-u i Windowsu i da se plugin isproba u DAW-u (`Documentation/DAW_TEST.md`).
 
-## Testirano (Linux x64, g++ 13, JUCE 9.0.7)
-- VST3 i Standalone se kompajliraju. VST3 je učitan u testni JUCE host: svira, čuva stanje, otvara prozor.
-- Automatski testovi: 123 od 123 prolazi (`Tests/Tests.cpp`).
-- Gotovo svi testovi zvuka i cijeli test interfejsa prošli su i pod AddressSanitizer / UndefinedBehaviorSanitizer bez greške.
-- Izvorni kod sintaksno prolazi i kroz clang.
+## Važno: šta je provjereno u ovoj verziji
+- **Verzija 0.2** (kod sa prvog slanja na GitHub) kompajlirana je lokalno na Linuxu, a u GitHub Actions na Windowsu i Linuxu. Svi automatski testovi su prošli. macOS build nikad nije završen.
+- **Verzija 1.0.0** nije kompajlirana ni testirana: izmjene su napisane i ručno pregledane, bez pokretanja kompajlera, na zahtjev da se build ne pokreće.
+  Prvi build može prijaviti greške u kompajliranju. Novi testovi za funkcije iz ove verzije postoje (`Tests/Tests.cpp`, grupa `v1`), ali nisu pokrenuti.
 
+## Novo u 1.0.0
+| Oblast | Šta je urađeno |
+|---|---|
+| Ispravka greške | Glas je routing mod čitao izvan svog niza parametara, pa Serial i Hybrid routing nisu pouzdano radili. Sada ga dobija iz globalnih parametara. Dodat je test. |
+| Routing | Opcija **Feedback**: veza koja zatvara petlju više se ne odbija, nego prolazi kroz kašnjenje od 32 uzorka i soft clip. |
+| Modulacija | LFO u modu *Note Loop* i *One Shot* radi zasebno za svaki glas, pa svaka nota akorda počinje svoj ciklus. |
+| Spektralna obrada | Spektralni procesor postoji i na svakom od 4 engine-a, uz globalni. Ostali engine-i se kasne za isto toliko, pa ostaju poravnati. Latencija se sabira (2048 + 2048). |
+| Konvolucija | Uvoz vlastitog impulsa (WAV/AIFF, do 12 s, koristi se do 3.9 s). Length skraćuje impuls, Tone ga zatamnjuje, Density mijenja širinu. Čuva se u projektu i može se ponovo povezati (Relink). |
+| Preseti efekata | Dugme `...` na svakom slotu: Subtle, Medium, Extreme, kopiranje, lijepljenje i korisnički preseti (`.ewsfx`). |
+| Wavetable editor | *Spread 0/4/16/64*: crtani potez mijenja i susjedne frejmove, sa mekim prelazom. |
+| Fabrička biblioteka | 237 preseta u 16 kategorija: 24 ručno napravljena, 21 sloj iz demo kompozicija i 192 iz šablona po kategoriji (`Tools/make_presets.py`). |
+| Stanje | Modulacione destinacije se čuvaju i po ID-u parametra, pa projekti ostaju ispravni kad buduće verzije dodaju parametre. |
+| Distribucija | macOS `.pkg` sa potpisivanjem i notarizacijom, Windows Inno Setup instaler, Linux `.tar.gz`. Uz to provjera pluginval-om u GitHub Actions. Sve se pokreće samo ručno. |
+
+## Mjerenja (verzija 0.2, Linux x64)
 | Mjerenje | Rezultat |
 |---|---|
 | Alokacije memorije u audio pozivu | 0 |
 | Najjači aliasing (pila, C6-C8) | -88.7 dB |
 | Tačnost koraka na 120 BPM | u okviru 1 uzorka |
 | 24 glasa x 4 engine-a, ECO / NORMAL / HIGH | oko 30 / 41 / 62 % jednog jezgra testne mašine |
-| Init preset, 4 note | oko 1.5 % |
-| Dugi test | 10 minuta zvuka kroz sve presete, bez greške |
 
-## Nije testirano
-- **AU, macOS i Windows build.** Kod i CI skripta postoje, ali ovdje nisu kompajlirani. CI na macOS-u pokreće i Apple `auval`.
-- **Logic Pro, Ableton Live, REAPER.** Nijedan DAW nije pokrenut, kao ni fizička MIDI ili MPE klavijatura.
-- **Slušni sud.** Zvuk je provjeren mjerenjem, ne slušanjem.
+## Poznata ograničenja
+- Hard sync ima jednostavnu korekciju, pa jak sync na visokim notama ima više aliasinga od običnog oscilatora.
+- LFO-i u modu *Free Loop* i *Ping Pong* su globalni. Rade za sve glasove zajedno, kao kod većine sintisajzera.
+- Generisani preseti iz šablona su provjereni samo programski: da li su poznati svi parametri. Nisu slušani ni mjereni.
+- Za potpisivanje je potreban Apple Developer ID i (za Windows) code-signing sertifikat. Bez njih instaleri rade, ali sistem upozorava korisnika.
 
-## Status po fazama
-| Faza | Status | Šta nedostaje |
-|---|---|---|
-| 1 Foundation | urađeno | |
-| 2 Organic | urađeno | |
-| 3 Spectral | urađeno | |
-| 4 Texture | urađeno | pregled biblioteke uzoraka; sada: dijalog za fajlove i 4 korisnička slota |
-| 5 Mutation | urađeno | |
-| 6 Wavetable editor i import | urađeno | uređivanje više frejmova odjednom |
-| 7 Modulacija i MPE | urađeno | LFO-i su globalni, ne po glasu |
-| 8 Arpeggiator | urađeno | |
-| 9 Sequencer | urađeno | |
-| 10 Routing | urađeno | povratna veza između engine-a nije ponuđena, petlje se odbijaju |
-| 11 Spektralna obrada i efekti | djelimično | spektralni procesor je samo na globalnom nivou; konvolucija koristi generisane prostore, bez uvoza IR fajla; nema preseta po efektu |
-| 12 Scene | urađeno | |
-| 13 GUI | urađeno | |
-| 14 Preseti i generator | djelimično | 24 fabrička preseta (cilj iz tačke 26 je 200-300) |
-| 15 Finalizacija | nije urađeno | testovi u DAW-ovima, potpisivanje, instaleri |
-
-Ograničenja: hard sync ima dvotačkastu korekciju, pa jak sync na visokim notama ima više aliasinga od običnog oscilatora. Spektralni procesor dodaje 2048 uzoraka latencije dok je uključen.
-
-## Predloženi sljedeći korak
-macOS build i Logic Pro na Apple Siliconu, kako traži tačka 25, prije daljeg širenja.
+## Kako napraviti instalere
+1. Na GitHubu otvorite **Actions > Build EWS-4 > Run workflow** i ostavite uključeno "Also build installers".
+2. Za potpisan macOS paket dodajte u **Settings > Secrets and variables > Actions**: `MAC_CERT_P12` (base64 .p12 fajla), `MAC_CERT_PASSWORD`, `MAC_APP_SIGN_ID` i `MAC_INSTALLER_SIGN_ID`.
+   Za notarizaciju pokrenite `packaging/macos/package.sh` lokalno, sa `MAC_NOTARY_PROFILE`.
+3. Lokalno: `packaging/macos/package.sh build 1.0.0`, `packaging/linux/package.sh build 1.0.0`, a na Windowsu `iscc packaging\windows\EWS-4.iss`.

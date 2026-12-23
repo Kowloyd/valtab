@@ -8,9 +8,11 @@ struct RoutingPlan
     int order[4] = { 0, 1, 2, 3 };
     float send[4][4] = {};
     bool rejected[4][4] = {};
+    float fb[4][4] = {}; // loop-closing edges, delayed by one control tick
     bool out[4] = { true, true, true, true };
 
-    static RoutingPlan resolve (const float* p)
+    /** p holds at least the per-voice parameters; mode and feedback come from the global part. */
+    static RoutingPlan resolve (const float* p, int mode, bool feedback)
     {
         RoutingPlan r;
         bool on[4];
@@ -19,7 +21,6 @@ struct RoutingPlan
             on[e] = p[P::e (e, P::On)] > 0.5f;
             r.out[e] = on[e];
         }
-        const int mode = (int)p[P::RouteMode];
         if (mode == 0)
             return r;
         if (mode == 1) // chain 1 > 2 > 3 > 4, skipping inactive engines
@@ -56,6 +57,8 @@ struct RoutingPlan
             if (reach[bb][ba])
             {
                 r.rejected[ba][bb] = true;
+                if (feedback)
+                    r.fb[ba][bb] = std::min (best, 0.92f);
                 continue;
             }
             r.send[ba][bb] = best;

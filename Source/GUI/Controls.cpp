@@ -901,7 +901,13 @@ void EngineView::mouseUp (const MouseEvent&)
     if (t == nullptr)
         return;
     auto f = std::make_shared<Wavetable::Frames> (t->source);
-    (*f)[(size_t)(p.value (P::Pos1) * (float)(t->numFrames - 1) + 0.5f)] = stroke;
+    const int cur = (int)(p.value (P::Pos1) * (float)(t->numFrames - 1) + 0.5f);
+    for (int k = std::max (0, cur - editSpread); k <= std::min (t->numFrames - 1, cur + editSpread); ++k)
+    {
+        const float w = editSpread == 0 ? 1.0f : 0.5f + 0.5f * std::cos (kPi * (float)(k - cur) / (float)(editSpread + 1));
+        for (size_t i = 0; i < 2048; ++i)
+            (*f)[(size_t)k][i] = lerp ((*f)[(size_t)k][i], stroke[i], w);
+    }
     auto& q = p;
     const int slot = editSlot;
     const String n = t->name.endsWith (" edit") ? t->name : t->name + " edit";
@@ -954,7 +960,7 @@ void RoutingView::paint (Graphics& g)
         v.push_back (p.value (i));
     v.resize ((size_t)P::kNum);
     v[P::RouteMode] = p.value (P::RouteMode);
-    const auto plan = RoutingPlan::resolve (v.data());
+    const auto plan = RoutingPlan::resolve (v.data(), (int)p.value (P::RouteMode), p.value (P::RouteFb) > 0.5f);
     const int ph[] = { forest, signal, cashmere, ember };
     const auto out = Point<float> ((float)getWidth() - 20, (float)getHeight() * 0.5f);
     const bool hybrid = (int)v[P::RouteMode] == 2;
@@ -972,17 +978,17 @@ void RoutingView::paint (Graphics& g)
         for (int b = 0; b < 4; ++b)
             if (a != b)
             {
-                const bool rej = hybrid && plan.rejected[a][b];
-                const float s = rej ? p.value (P::send (a, b)) : plan.send[a][b];
+                const bool rej = hybrid && plan.rejected[a][b] && plan.fb[a][b] <= 0, loop = hybrid && plan.fb[a][b] > 0;
+                const float s = rej || loop ? p.value (P::send (a, b)) : plan.send[a][b];
                 if (s <= 0)
                     continue;
                 const auto m = mid (a, b);
                 Path l;
                 l.startNewSubPath (node (a));
                 l.quadraticTo (m, node (b));
-                const Colour c = rej ? Colour (0xffd64a24) : skin (ph[a]).accent;
+                const Colour c = rej ? Colour (0xffd64a24) : loop ? cream : skin (ph[a]).accent;
                 g.setColour (c.withAlpha (rej ? 0.7f : 0.95f));
-                if (rej)
+                if (rej || loop)
                 {
                     const float dash[] = { 4, 4 };
                     PathStrokeType (1.4f).createDashedStroke (l, l, dash, 2);
@@ -998,7 +1004,7 @@ void RoutingView::paint (Graphics& g)
                     g.drawEllipse (Rectangle<float> (17, 17).withCentre (m), 1.2f);
                     g.setColour (cream);
                     g.setFont (font (10.5f, 1));
-                    g.drawText (rej ? "x" : String (roundToInt (s * 100)),
+                    g.drawText (rej ? "x" : loop ? "fb" : String (roundToInt (s * 100)),
                                 Rectangle<float> (22, 14).withCentre (m).toNearestInt(), Justification::centred, false);
                 }
             }
@@ -1063,10 +1069,10 @@ void RoutingView::mouseUp (const MouseEvent& e)
             for (int i = 0; i < P::kNum; ++i)
                 v.push_back (p.value (i));
             v[(size_t)P::send (from, t)] = 0.7f;
-            if (RoutingPlan::resolve (v.data()).rejected[from][t])
+            if (RoutingPlan::resolve (v.data(), 2, false).rejected[from][t] && p.value (P::RouteFb) < 0.5f)
             {
                 p.setValue (P::send (from, t), 0);
-                p.setStatus ("That connection would create a feedback loop");
+                p.setStatus ("That connection closes a loop. Turn on Feedback to allow it.");
             }
         }
     }

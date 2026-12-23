@@ -251,6 +251,17 @@ static std::vector<Def> build()
     pct (SxParam, "sx_param", "Spectral Character", 0.5f);
     pct (SxMix, "sx_mix", "Spectral Mix", 1);
     cho (FxPar, "fx_par", "Rack Mode", { "Serial", "Parallel" }, 0);
+    tog (RouteFb, "route_fb", "Engine Feedback", false); // hybrid edges that close a loop run through a 32-sample delay
+    cho (IrUser, "ir_user", "Convolution Source", { "Generated space", "User impulse" }, 0);
+    for (int k = 0; k < 4; ++k)
+    {
+        static const char* cap[] = { "Organic ", "Spectral ", "Texture ", "Mutation " };
+        const String p = "e" + String (k + 1) + "_sx_", c = String (cap[k]) + "Spectral ";
+        cho (esx (k, EMode), p + "mode", c + "Process", spectralNames, 0);
+        pct (esx (k, EAmt), p + "amt", c + "Amount", 0.5f);
+        pct (esx (k, EParam), p + "param", c + "Character", 0.5f);
+        pct (esx (k, EMix), p + "mix", c + "Mix", 1);
+    }
     tog (MorphOn, "morph_on", "Scene Morph", false);
     pct (MorphX, "morph_x", "Morph X", 0);
     pct (MorphY, "morph_y", "Morph Y", 0);

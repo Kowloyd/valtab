@@ -105,7 +105,8 @@ const std::vector<PresetManager::Factory>& PresetManager::factory()
         { "Aurora Shift", "Spectral", "shift stretch pad",
           "e1_on=0 e2_on=1 sp_count=40 sp_forma=0.7 sp_formf=700 e2_uni=2 e2_det=12 sp_anima=0.5 sp_animr=0.2 e2_a=1.5 e2_r=3 "
           "e2_cut=9000 ~1>sp_formf=0.35 ~2>sp_stretch=0.04 lfo1_rate=0.12 lfo2_rate=0.07 fx1_type=5 fx1_mix=0.25 fx1_p1=0.53 "
-          "fx2_type=14 fx2_mix=0.45 fx2_p2=0.4" }
+          "fx2_type=14 fx2_mix=0.45 fx2_p2=0.4" },
+#include "FactoryBank.inc"
     };
     return f;
 }

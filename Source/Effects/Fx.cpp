@@ -5,39 +5,83 @@ static void panGainsLocal (float p, float& l, float& r)
     r = std::sqrt (0.5f * (1 + p));
 }
 
-std::unique_ptr<ImpulseResponse> ImpulseResponse::make (float length, float tone, float density, double sr)
+std::unique_ptr<ImpulseResponse> ImpulseResponse::partition (std::vector<float> (&h)[2], int n)
 {
     auto ir = std::make_unique<ImpulseResponse>();
-    const int n = (int)(sr * (0.15f + length * length * 3.85f));
-    ir->parts = (n + B - 1) / B;
+    ir->parts = std::max (1, (n + B - 1) / B);
     juce::dsp::FFT fft (10);
-    std::vector<float> h ((size_t)ir->parts * B), buf (2048);
+    std::vector<float> buf (2048);
+    double e[2] = {};
     for (int c = 0; c < 2; ++c)
     {
-        Rng r ((uint32_t)(c + 1) * 97);
-        float lp = 0, e = 0;
-        const float decay = 6.9f / (float)n, sparse = std::pow (density, 3.0f);
-        for (int i = 0; i < n; ++i)
-        {
-            const float t = (float)i / (float)n, x = r.uni() < 0.004f + sparse ? r.bi() : 0.0f,
-                        k = clampv (0.03f + tone * (1 - 0.7f * t), 0.02f, 1.0f);
-            lp += k * (x - lp);
-            h[(size_t)i] = lp * std::exp (-(float)i * decay) * std::min (1.0f, (float)i / 200);
-            e += h[(size_t)i] * h[(size_t)i];
-        }
-        const float g = 0.9f / std::sqrt (e + 1e-9f);
+        h[c].resize ((size_t)ir->parts * B, 0.0f);
+        for (float x : h[c])
+            e[c] += (double)x * x;
+    }
+    const float g = 0.9f / (float)std::sqrt (std::max (e[0], e[1]) + 1e-12); // one gain for both sides keeps the stereo image
+    for (int c = 0; c < 2; ++c)
+    {
         ir->spec[c].resize ((size_t)ir->parts * (B + 1));
         for (int k = 0; k < ir->parts; ++k)
         {
             std::fill (buf.begin(), buf.end(), 0.0f);
             for (int i = 0; i < B; ++i)
-                buf[(size_t)i] = h[(size_t)(k * B + i)] * g;
+                buf[(size_t)i] = h[c][(size_t)(k * B + i)] * g;
             fft.performRealOnlyForwardTransform (buf.data(), true);
             auto* s = reinterpret_cast<std::complex<float>*> (buf.data());
             std::copy (s, s + B + 1, ir->spec[c].begin() + k * (B + 1));
         }
     }
     return ir;
+}
+std::unique_ptr<ImpulseResponse> ImpulseResponse::make (float length, float tone, float density, double sr)
+{
+    const int n = (int)(sr * (0.15f + length * length * 3.85f));
+    std::vector<float> h[2];
+    for (int c = 0; c < 2; ++c)
+    {
+        h[c].assign ((size_t)n, 0.0f);
+        Rng r ((uint32_t)(c + 1) * 97);
+        float lp = 0;
+        const float decay = 6.9f / (float)n, sparse = std::pow (density, 3.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const float t = (float)i / (float)n, x = r.uni() < 0.004f + sparse ? r.bi() : 0.0f,
+                        k = clampv (0.03f + tone * (1 - 0.7f * t), 0.02f, 1.0f);
+            lp += k * (x - lp);
+            h[c][(size_t)i] = lp * std::exp (-(float)i * decay) * std::min (1.0f, (float)i / 200);
+        }
+    }
+    return partition (h, n);
+}
+std::unique_ptr<ImpulseResponse> ImpulseResponse::fromAudio (const juce::AudioBuffer<float>& src, double fileRate, float length, float tone,
+                                                              float width, double sr)
+{
+    const int inN = src.getNumSamples();
+    const double ratio = fileRate / sr;
+    const int full = std::min ((int)(inN / ratio), (int)(sr * 3.9)), n = std::max (64, (int)(full * (0.05f + 0.95f * length)));
+    std::vector<float> h[2];
+    for (int c = 0; c < 2; ++c)
+    {
+        h[c].assign ((size_t)n + 8, 0.0f);
+        juce::LagrangeInterpolator li;
+        li.process (ratio, src.getReadPointer (std::min (c, src.getNumChannels() - 1)), h[c].data(), n, inN, 0);
+        h[c].resize ((size_t)n);
+    }
+    const float k = 1 - std::exp (-kTwoPi * std::min (500.0f * std::exp2 (tone * 5.4f), (float)sr * 0.45f) / (float)sr), fade = (float)n * 0.08f;
+    float z[2] = {};
+    for (int i = 0; i < n; ++i)
+    {
+        const float m = 0.5f * (h[0][(size_t)i] + h[1][(size_t)i]), sd = 0.5f * (h[0][(size_t)i] - h[1][(size_t)i]) * width * 2,
+                    f = std::min (1.0f, (float)(n - i) / fade);
+        float v[2] = { m + sd, m - sd };
+        for (int c = 0; c < 2; ++c)
+        {
+            z[c] += (tone > 0.98f ? 1.0f : k) * (v[c] - z[c]);
+            h[c][(size_t)i] = z[c] * f;
+        }
+    }
+    return partition (h, n);
 }
 void FxSlot::prepare (double s, bool g)
 {

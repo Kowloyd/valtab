@@ -122,6 +122,7 @@ struct MainPage : Page
         }
         accent = skin (fog).accent;
         panel ("ROUTING", 0, 422, 280, 190, fog, 0.25f, 0.6f);
+        toggle (P::RouteFb, "Feedback", 92, 430, 82).setTooltip ("Connections that close a loop pass through a 32-sample delay");
         menu (P::RouteMode, "", 176, 428, 96);
         own<RoutingView> ({ 6, 454, 268, 152 }, nullptr, p);
         panel ("MODULATION", 292, 422, 280, 190, sea, 0.15f, 0.75f);
@@ -336,7 +337,7 @@ struct EnginePage : Page, FileDragAndDropTarget
                                     [this, i] (File f) { importFile (f, (WaveImport::Method)i); });
                     })
                 .setTopLeftPosition (x + i * 77, 90);
-        action ("Export WAV", x, 128, 111,
+        action ("Export", x, 128, 74,
                 [this]
                 {
                     const auto* t = p.table ((int)p.value (P::T1));
@@ -353,7 +354,7 @@ struct EnginePage : Page, FileDragAndDropTarget
                         },
                         nm);
                 });
-        action ("Draw frame", x + 115, 128, 111,
+        action ("Draw", x + 77, 128, 74,
                 [this]
                 {
                     view->editFrame = ! view->editFrame;
@@ -361,6 +362,17 @@ struct EnginePage : Page, FileDragAndDropTarget
                     view->repaint();
                 });
         drawB = dynamic_cast<TextButton*> (getChildComponent (getNumChildComponents() - 1));
+        auto& sp = action ("Spread 0", x + 154, 128, 72, {});
+        sp.setTooltip ("How many neighbouring frames a drawn stroke also changes");
+        sp.onClick = [this, &sp]
+        {
+            static const int steps[] = { 0, 4, 16, 64 };
+            int k = 0;
+            while (k < 3 && steps[k] != view->editSpread)
+                ++k;
+            view->editSpread = steps[(k + 1) % 4];
+            sp.setButtonText ("Spread " + String (view->editSpread));
+        };
         action ("Mutate into slot", x, 160, 226, [this] { mutate(); });
         action ("Send frame to Spectral A", x, 192, 226,
                 [this]
@@ -1149,7 +1161,10 @@ struct FxPage : Page
     {
         auto& t = toggle (first + P::FxOn, n, x + 8, y + 8, 46);
         t.setTitle ("Bypass " + n);
-        auto& m = menu (first + P::FxType, "", x + 56, y + 7, 214);
+        auto& m = menu (first + P::FxType, "", x + 56, y + 7, 186);
+        auto& more = own<Action> ({ x + 246, y + 7, 26, 23 }, nullptr, "...", std::function<void()>(), accent);
+        more.setTitle ("Effect presets for slot " + n);
+        more.onClick = [this, first, &more] { presetMenu (first, more); };
         SlotUi u { first + P::FxType, {}, &knob (first + P::FxMix, "Mix", x + kx, y + ky, ks, 2) };
         for (int q = 0; q < 3; ++q)
             u.k[q] = &knob (first + P::Fx1 + q, "", x + kx + (q + 1) * step, y + ky, ks);
@@ -1162,6 +1177,95 @@ struct FxPage : Page
                 relabel (i);
         };
     }
+    OwnedArray<Component> spec;
+    std::vector<TextButton*> specTabs;
+    Label* irName = nullptr;
+    int lastAsset = -1;
+    void showSpec (int t)
+    {
+        for (int k = 0; k < 5; ++k)
+        {
+            spec[k]->setVisible (k == t);
+            specTabs[(size_t)k]->setToggleState (k == t, dontSendNotification);
+        }
+    }
+    void tick() override
+    {
+        Page::tick();
+        if (p.assetStamp != lastAsset)
+        {
+            lastAsset = p.assetStamp;
+            const ScopedLock l (p.assetLockRef());
+            irName->setText (p.userIR.error.isNotEmpty() ? "Missing: " + p.userIR.name : p.userIR.name.isEmpty() ? "No file" : p.userIR.name,
+                             dontSendNotification);
+        }
+        for (size_t i = 0; i < s.size(); ++i)
+            if (const auto l = P::fxLabels ((int)p.value (s[i].type)); s[i].k[0]->label != l[0])
+                relabel (i);
+    }
+    /** Starting points for a slot, plus copy, paste and user files (".ewsfx": type and four values). */
+    void presetMenu (int first, Component& target)
+    {
+        static float clip[5] = { -1 };
+        const int type = (int)p.value (first + P::FxType);
+        const bool engineSlot = first < P::gfxStart;
+        const auto dir = EwsProcessor::userDir().getChildFile ("FxPresets");
+        auto apply = [this, first, engineSlot] (const float* v)
+        {
+            if (engineSlot && v[0] >= 18)
+            {
+                p.setStatus (P::fxNames[(int)v[0]] + " is available only in the global rack");
+                return;
+            }
+            p.setValue (first + P::FxType, v[0]);
+            for (int k = 0; k < 4; ++k)
+                p.setValue (first + P::FxMix + k, v[k + 1]);
+            p.setValue (first + P::FxOn, 1);
+        };
+        PopupMenu m;
+        m.addSectionHeader (type > 0 ? P::fxNames[type] : "Empty slot");
+        const std::pair<const char*, std::array<float, 4>> starts[] = { { "Subtle", { 0.2f, 0.25f, 0.3f, 0.4f } }, { "Medium", { 0.4f, 0.5f, 0.5f, 0.5f } }, { "Extreme", { 0.8f, 0.92f, 0.8f, 0.75f } } };
+        for (auto& st : starts)
+            m.addItem (st.first, type > 0, false, [apply, type, st] { const float v[5] = { (float)type, st.second[0], st.second[1], st.second[2], st.second[3] }; apply (v); });
+        m.addSeparator();
+        m.addItem ("Copy settings", type > 0, false, [this, first, type]
+                   {
+                       clip[0] = (float)type;
+                       for (int k = 0; k < 4; ++k)
+                           clip[k + 1] = p.value (first + P::FxMix + k);
+                   });
+        m.addItem ("Paste settings", clip[0] > 0, false, [apply] { apply (clip); });
+        PopupMenu user;
+        for (auto& f : dir.findChildFiles (File::findFiles, false, "*.ewsfx"))
+        {
+            const auto t = StringArray::fromTokens (f.loadFileAsString(), " \n", "");
+            if (t.size() < 8 || t[0] != "EWS-4" || t[1] != "fx")
+                continue;
+            float v[5];
+            for (int k = 0; k < 5; ++k)
+                v[k] = jlimit (0.0f, k == 0 ? (float)(P::fxNames.size() - 1) : 1.0f, t[k + 2].getFloatValue());
+            const std::array<float, 5> a { v[0], v[1], v[2], v[3], v[4] };
+            user.addItem (f.getFileNameWithoutExtension(), [apply, a] { apply (a.data()); });
+        }
+        m.addSubMenu ("User presets", user, user.getNumItems() > 0);
+        m.addItem ("Save as user preset...", type > 0, false, [this, first, type, dir]
+                   {
+                       dir.createDirectory();
+                       chooser = std::make_unique<FileChooser> ("Save effect preset", dir.getChildFile (P::fxNames[type] + ".ewsfx"), "*.ewsfx");
+                       chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+                                             [this, first, type] (const FileChooser& c)
+                                             {
+                                                 const auto f = c.getResult();
+                                                 if (f == File())
+                                                     return;
+                                                 String t = "EWS-4 fx " + String (type);
+                                                 for (int k = 0; k < 4; ++k)
+                                                     t << " " << String (p.value (first + P::FxMix + k), 4);
+                                                 p.setStatus (f.withFileExtension ("ewsfx").replaceWithText (t) ? "Effect preset saved" : "Could not save the preset");
+                                             });
+                   });
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (target));
+    }
     explicit FxPage (EwsProcessor& q) : Page (q, petrol)
     {
         for (int i = 0; i < 8; ++i)
@@ -1170,19 +1274,42 @@ struct FxPage : Page
             panel ({}, x, y, 280, 124, petrol, (i % 3) * 0.04f, (float)i / 7);
             slot (x, y, P::gfx (i, 0), 58, 6, 42, 67, String (i + 1));
         }
-        panel ("GLOBAL SPECTRAL PROCESSOR", 0, 264, 572, 108, sea, 0.1f, 0.8f);
-        menu (P::SxMode, "Process", 14, 300, 150);
-        knob (P::SxAmt, "Amount", 200, 292, 58, 1);
-        knob (P::SxParam, "Character", 286, 292, 58);
-        knob (P::SxMix, "Mix", 372, 292, 58, 2);
-        text ("Adds 2048 samples of latency while active; the host compensates.", 446, 300, 116, 60, 12.5f,
-              cream.withAlpha (0.85f));
+        panel ("SPECTRAL", 0, 264, 572, 108, sea, 0.1f, 0.8f);
+        const char* tabNames[] = { "Output", "Org", "Spec", "Tex", "Mut" };
+        for (int t = 0; t < 5; ++t)
+        {
+            auto* c = new Component();
+            spec.add (c);
+            addChildComponent (c);
+            c->setBounds (0, 264, 572, 108);
+            const int md = t == 0 ? (int)P::SxMode : P::esx (t - 1, P::EMode);
+            menu (md, t == 0 ? "Process on the mix" : P::engineNames[t - 1].substring (0, 1) + P::engineNames[t - 1].substring (1).toLowerCase() + " bus", 14, 34, 150, c);
+            knob (md + 1, "Amount", 200, 28, 58, 1, c);
+            knob (md + 2, "Character", 286, 28, 58, 0, c);
+            knob (md + 3, "Mix", 372, 28, 58, 2, c);
+            specTabs.push_back (&action (tabNames[t], t == 0 ? 236 : 240 + 54 * t, 268, t == 0 ? 56 : 50, [this, t] { showSpec (t); }));
+        }
+        text ("Each active process adds 2048 samples of latency; the host compensates.", 446, 300, 116, 60, 12.5f, cream.withAlpha (0.85f));
+        showSpec (0);
         panel ("GLOBAL FILTER", 584, 264, 326, 108);
         menu (P::GType, "Type", 598, 300, 130);
         knob (P::GCut, "Cutoff", 746, 292, 58, 1);
         knob (P::GRes, "Resonance", 824, 292, 58);
-        panel ("RACK ORDER", 922, 264, 234, 108);
-        menu (P::FxPar, "Slots 1-8 run in", 936, 300, 200);
+        panel ("RACK AND IMPULSE", 922, 264, 234, 108);
+        menu (P::FxPar, "Slots 1-8", 934, 290, 100);
+        menu (P::IrUser, "Convolution", 1042, 290, 104);
+        action ("Load impulse", 934, 336, 100,
+                [this]
+                {
+                    chooseFile ("Load impulse response", "*.wav;*.aif;*.aiff", false,
+                                [this] (File f)
+                                {
+                                    auto& q = p;
+                                    q.enqueue ([&q, f] { q.importIR (f); });
+                                    p.setValue (P::IrUser, 1);
+                                });
+                });
+        irName = &text ("No file", 1042, 340, 104, 18, 12.5f, cream.withAlpha (0.85f));
         for (int e = 0; e < 4; ++e)
         {
             accent = skin (enginePhoto[e]).accent;
@@ -1314,7 +1441,7 @@ struct ScenesPage : Page
                         p.setStatus ("Original sound restored");
                     }
                 });
-        text ("Click a result to hear it on the keyboard. Wave Mutation results load into slot U4.", 936, 178, 206, 36, 12.5f,
+        text ("Click a result to hear it. Wave Mutation results use slot U4.", 936, 176, 206, 44, 12.5f,
               muted);
         list.setModel (&model);
         list.setRowHeight (36);

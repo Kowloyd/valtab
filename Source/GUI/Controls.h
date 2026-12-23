@@ -158,7 +158,7 @@ struct EngineView : juce::Component, Ticking
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     bool editFrame = false;
-    int editSlot = 0;
+    int editSlot = 0, editSpread = 0; // frames on each side that a drawn stroke also reaches, with a cosine falloff
 
 private:
     void paintWave (juce::Graphics&);

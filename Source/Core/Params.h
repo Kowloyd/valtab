@@ -134,7 +134,10 @@ enum Index
     SxParam,
     SxMix,
     FxPar,
-    MorphOn,
+    RouteFb,
+    IrUser,
+    esxStart,
+    MorphOn = esxStart + 16,
     MorphX,
     MorphY,
     MorphAmt,
@@ -250,6 +253,15 @@ inline constexpr int gfx (int slot, int p)
 {
     return gfxStart + slot * kFx + p;
 }
+enum Esx
+{
+    EMode,
+    EAmt,
+    EParam,
+    EMix
+};
+/** Spectral processor on one engine bus. */
+inline constexpr int esx (int engine, int p) { return esxStart + engine * 4 + p; }
 inline constexpr int mat (int row, int p)
 {
     return matStart + row * kMat + p;

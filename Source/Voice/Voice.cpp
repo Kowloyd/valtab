@@ -15,6 +15,13 @@ void Voice::start (int noteId, int noteNum, float velocity, int channel, const V
         return;
     seed = seed * 1664525u + (uint32_t)noteNum * 7919u + 1013904223u;
     seqGateZ = s.seqGate;
+    for (int i = 0; i < 4; ++i)
+    {
+        lfoPh[i] = 0;
+        lfoCyc[i] = 0;
+    }
+    lfoFresh = true;
+    std::fill (&fbRing[0][0][0], &fbRing[0][0][0] + 4 * 2 * 64, 0.0f);
     for (int e = 0; e < 4; ++e)
     {
         if (wasActive)
@@ -53,6 +60,34 @@ void Voice::render (const VoiceShared& s, float* const busL[4], float* const bus
         src[sAmp1 + e] = amp[e].level();
         src[sFil1 + e] = fil[e].level();
     }
+    // LFOs in Note Loop or One Shot mode run per voice, so every note of a chord starts its own cycle.
+    const float dt = (float)n / sr;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float* g = s.gp;
+        const int mode = (int)g[P::lfo (i, P::LMode)];
+        if (mode != 1 && mode != 2)
+            continue;
+        const bool sync = g[P::lfo (i, P::LSync)] > 0.5f;
+        const float inc = sync ? dt * s.ctx.bpm / 60 / (float)P::divBeats ((int)g[P::lfo (i, P::LDiv)]) : g[P::lfo (i, P::LRate)] * dt;
+        float ph = lfoPh[i];
+        int64_t cyc = lfoCyc[i];
+        if (mode == 2 && cyc > 0)
+            ph = 0.99999f;
+        ph += g[P::lfo (i, P::LPhase)];
+        if (ph >= 1)
+            ph -= 1;
+        const float y = ModEngine::shape ((int)g[P::lfo (i, P::LShape)], ph, (uint32_t)cyc + seed, 100 + (uint32_t)i, &(*s.ctx.arr)[(size_t)Arr::lfo (i, 0)]) * g[P::lfo (i, P::LDepth)];
+        lfoY[i] = lfoFresh ? y : lfoY[i] + (y - lfoY[i]) * (1 - std::exp (-dt / 0.0012f));
+        src[sLfo1 + i] = lfoY[i];
+        lfoPh[i] += inc;
+        while (lfoPh[i] >= 1)
+        {
+            lfoPh[i] -= 1;
+            ++lfoCyc[i];
+        }
+    }
+    lfoFresh = false;
     std::copy (src, src + kNumSrc, lastSrc);
     const auto& defs = P::defs();
     float acc[32];
@@ -84,7 +119,7 @@ void Voice::render (const VoiceShared& s, float* const busL[4], float* const bus
     if (std::fabs ((float)note - pitch) < 0.003f)
         pitch = (float)note;
     const float bend = s.mpe && ch > 1 ? s.chanBend[ch] * 48 + s.globalBend : s.globalBend, played = pitch + bend + s.seqPitch;
-    const auto plan = RoutingPlan::resolve (vp);
+    const auto plan = RoutingPlan::resolve (vp, (int)s.gp[P::RouteMode], s.gp[P::RouteFb] > 0.5f);
     float out[4][2][kTick], env[kTick], fenv[kTick];
     const float inv = 1.0f / (float)n;
     bool any = false;
@@ -153,6 +188,17 @@ void Voice::render (const VoiceShared& s, float* const busL[4], float* const bus
                     R[i] += out[a][1][i] * g;
                 }
             }
+        for (int a = 0; a < 4; ++a)
+            if (plan.fb[a][e] > 0) // feedback from the previous control tick: 32 samples late, soft limited
+            {
+                fed = true;
+                const float g = plan.fb[a][e];
+                for (int i = 0; i < n; ++i)
+                {
+                    L[i] += softclip (fbRing[a][0][(fbW - kTick + i) & 63]) * g;
+                    R[i] += softclip (fbRing[a][1][(fbW - kTick + i) & 63]) * g;
+                }
+            }
         if (live || fed)
         {
             const float oct = q[P::FEnv] * fenv[n - 1] * 7 + q[P::KTrk] * (played - 60) / 12;
@@ -200,6 +246,13 @@ void Voice::render (const VoiceShared& s, float* const busL[4], float* const bus
         panL[e] = pl;
         panR[e] = pr;
     }
+    for (int e = 0; e < 4; ++e)
+        for (int i = 0; i < n; ++i)
+        {
+            fbRing[e][0][(fbW + i) & 63] = out[e][0][i];
+            fbRing[e][1][(fbW + i) & 63] = out[e][1][i];
+        }
+    fbW = (fbW + n) & 63;
     if (! any)
     {
         active = false;

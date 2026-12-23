@@ -1,5 +1,16 @@
 name: Build EWS-4
-on: workflow_dispatch          # manual only: Actions > Build EWS-4 > Run workflow
+# Runs only when started by hand: Actions > Build EWS-4 > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Also build installers"
+        type: boolean
+        default: true
+      pluginval:
+        description: "Also run pluginval (plugin validator)"
+        type: boolean
+        default: true
 jobs:
   build:
     strategy:
@@ -10,6 +21,9 @@ jobs:
           - { os: windows-2022, name: Windows-x64 }
           - { os: ubuntu-24.04, name: Linux-x64 }
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: "1.0.0"
+      HAS_MAC_CERT: ${{ secrets.MAC_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux packages
@@ -30,7 +44,48 @@ jobs:
           cp -R "build/EWS4_artefacts/Release/AU/EWS-4.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           auval -v aumu Ews4 Ewsa
+      - name: pluginval
+        if: inputs.pluginval
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            macOS) Z=pluginval_macOS.zip; B=pluginval.app/Contents/MacOS/pluginval ;;
+            Windows) Z=pluginval_Windows.zip; B=pluginval.exe ;;
+            *) Z=pluginval_Linux.zip; B=pluginval ;;
+          esac
+          curl -sSLo pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$Z" && unzip -q pv.zip
+          P="build/EWS4_artefacts/Release/VST3/EWS-4.vst3"
+          if [ "${{ runner.os }}" = "Linux" ]; then xvfb-run -a ./$B --strictness-level 7 --validate-in-process --validate "$P"; else ./$B --strictness-level 7 --validate-in-process --validate "$P"; fi
+      - name: Import signing certificate (macOS, only if the secret exists)
+        if: runner.os == 'macOS' && inputs.package && env.HAS_MAC_CERT == 'true'
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          echo "$MAC_CERT_P12" | base64 --decode > cert.p12
+          security create-keychain -p ci build.keychain && security default-keychain -s build.keychain && security unlock-keychain -p ci build.keychain
+          security import cert.p12 -k build.keychain -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+          rm cert.p12
+      - name: Installer (macOS)
+        if: runner.os == 'macOS' && inputs.package
+        env:
+          MAC_APP_SIGN_ID: ${{ secrets.MAC_APP_SIGN_ID }}
+          MAC_INSTALLER_SIGN_ID: ${{ secrets.MAC_INSTALLER_SIGN_ID }}
+        run: packaging/macos/package.sh build "$VERSION"
+      - name: Installer (Windows)
+        if: runner.os == 'Windows' && inputs.package
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$env:VERSION /DBuildDir=$PWD\build packaging\windows\EWS-4.iss
+      - name: Package (Linux)
+        if: runner.os == 'Linux' && inputs.package
+        run: packaging/linux/package.sh build "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: EWS-4-${{ matrix.name }}
-          path: build/EWS4_artefacts/Release
+          path: |
+            build/EWS4_artefacts/Release
+            build/package/*.pkg
+            build/package/*.exe
+            build/package/*.tar.gz

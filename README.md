@@ -1,6 +1,6 @@
 # EWS-4: Experimental Wavetable Synthesizer
 
-Sintisajzer sa četiri engine-a (Organic, Spectral, Texture, Mutation) u C++20 / JUCE 9 / CMake. Isti kod daje VST3, AU i Standalone za macOS, Windows i Linux. "EWS-4" je radni naziv: mijenja se u `CMakeLists.txt` (PRODUCT_NAME, COMPANY_NAME, BUNDLE_ID, kodovi proizvođača).
+Sintisajzer sa četiri engine-a (Organic, Spectral, Texture, Mutation) u C++20 / JUCE 9 / CMake. Verzija 1.0.0, sa 237 fabričkih preseta. Isti kod daje VST3, AU i Standalone za macOS, Windows i Linux. "EWS-4" je radni naziv: mijenja se u `CMakeLists.txt` (PRODUCT_NAME, COMPANY_NAME, BUNDLE_ID, kodovi proizvođača).
 
 ## Kako dobiti plugin
 
@@ -27,12 +27,17 @@ macOS build nije potpisan Apple sertifikatom. Ako ga preuzmete sa interneta, sis
 
 Testovi: `ctest --test-dir build -C Release --output-on-failure`
 
+Instaleri: u **Actions > Build EWS-4 > Run workflow** ostavite uključeno "Also build installers". Detalji i potpisivanje su u `Documentation/IZVJESTAJ.md`.
+
+**Status:** verzija 1.0.0 još nije kompajlirana. Pogledajte `Documentation/IZVJESTAJ.md`.
+
 ## Prvi koraci
 - Desni klik na bilo koji knob: **Modulate with**, **MIDI Learn**, **Reset**.
 - Dupli klik na knob vraća početnu vrijednost.
-- Routing: izaberite *Hybrid*, pa povucite od jednog kruga do drugog. Dupli klik na broj briše vezu.
+- Routing: izaberite *Hybrid*, pa povucite od jednog kruga do drugog. Dupli klik na broj briše vezu. Uz *Feedback* su dozvoljene i petlje.
 - Sekvencer: uključite ga i držite jednu dugu notu.
 - Scene: *Store* u najmanje dvije scene, pa pomjerajte tačku na XY polju.
+- Efekti: dugme `...` na slotu daje početna podešavanja i korisničke presete. *Load impulse* učitava vlastiti prostor za Convolution Reverb.
 
 ## Fotografije i stranice
 | Fotografija | Stranica / modul | Boje |
@@ -53,6 +58,7 @@ Boje su u `Source/GUI/Look.cpp` (`skin`), fotografije u `Resources/Photos`. Zamj
 ## Dalje
 - `Documentation/IZVJESTAJ.md`: šta radi, šta je testirano, šta još nije urađeno
 - `Documentation/ARHITEKTURA.md`: struktura koda i tok signala
+- `Documentation/DAW_TEST.md`: lista za provjeru u DAW-u
 
 ## Licence
 JUCE je pod AGPLv3 ili komercijalnom licencom. Ako plugin prodajete ili dijelite bez izvornog koda, provjerite uslove na juce.com. Font Fira Sans: SIL Open Font License (`Resources/Fonts/OFL.txt`).

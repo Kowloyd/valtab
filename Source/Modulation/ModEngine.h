@@ -86,39 +86,7 @@ public:
             if (ph >= 1)
                 ph -= 1;
             phase[i] = ph;
-            float y = 0;
-            const uint32_t c = (uint32_t)cyc, id = 100 + (uint32_t)i;
-            switch ((int)p[P::lfo (i, P::LShape)])
-            {
-            case 0:
-                y = sin01 (ph);
-                break;
-            case 1:
-                y = 1 - 4 * std::fabs (wrap01 (ph + 0.25f) - 0.5f);
-                break;
-            case 2:
-                y = 1 - 2 * ph;
-                y = -y;
-                break;
-            case 3:
-                y = 1 - 2 * ph;
-                break;
-            case 4:
-                y = ph < 0.5f ? 1.0f : -1.0f;
-                break;
-            case 5:
-                y = hash01 (c, id) * 2 - 1;
-                break;
-            case 6:
-            {
-                const float t = ph * ph * (3 - 2 * ph);
-                y = lerp (hash01 (c, id), hash01 (c + 1, id), t) * 2 - 1;
-                break;
-            }
-            default:
-                y = lane (&arr[(size_t)Arr::lfo (i, 0)], 64, ph, 1.0f, true);
-                break;
-            }
+            const float y = shape ((int)p[P::lfo (i, P::LShape)], ph, (uint32_t)cyc, 100 + (uint32_t)i, &arr[(size_t)Arr::lfo (i, 0)]);
             // Short slew removes the click of square / S&H edges without rounding the shape audibly.
             l.y += (y * p[P::lfo (i, P::LDepth)] - l.y) * (1 - std::exp (-dt / 0.0012f));
             src[sLfo1 + i] = l.y;
@@ -182,6 +150,32 @@ public:
             cz = 20;
         }
         src[sChaos] = clampv (cx / 19.0f, -1.0f, 1.0f);
+    }
+    /** One LFO value. c counts completed cycles (used by the random shapes), id keeps the four LFOs independent. */
+    static float shape (int s, float ph, uint32_t c, uint32_t id, const float* drawn)
+    {
+        switch (s)
+        {
+        case 0:
+            return sin01 (ph);
+        case 1:
+            return 1 - 4 * std::fabs (wrap01 (ph + 0.25f) - 0.5f);
+        case 2:
+            return 2 * ph - 1;
+        case 3:
+            return 1 - 2 * ph;
+        case 4:
+            return ph < 0.5f ? 1.0f : -1.0f;
+        case 5:
+            return hash01 (c, id) * 2 - 1;
+        case 6:
+        {
+            const float t = ph * ph * (3 - 2 * ph);
+            return lerp (hash01 (c, id), hash01 (c + 1, id), t) * 2 - 1;
+        }
+        default:
+            return lane (drawn, 64, ph, 1.0f, true);
+        }
     }
     static float lane (const float* v, int n, float ph, float smooth, bool loop)
     {

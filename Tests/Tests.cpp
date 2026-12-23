@@ -939,14 +939,14 @@ static void testRoutingFx()
         for (int e = 0; e < 4; ++e)
             s.set (P::e (e, P::On), 1);
         s.set (P::RouteMode, 1);
-        auto a = RoutingPlan::resolve (s.v.data());
+        auto a = RoutingPlan::resolve (s.v.data(), 1, false);
         check (a.send[0][1] == 1 && a.send[2][3] == 1 && ! a.out[0] && a.out[3], "Serial chain 1 > 2 > 3 > 4");
         s.set (P::RouteMode, 2);
         s.set (P::send (0, 1), 0.9f);
         s.set (P::send (1, 2), 0.8f);
         s.set (P::send (2, 0), 0.5f);
         s.set (P::send (3, 1), 0.7f);
-        a = RoutingPlan::resolve (s.v.data());
+        a = RoutingPlan::resolve (s.v.data(), 2, false);
         int pos[4];
         for (int i = 0; i < 4; ++i)
             pos[a.order[i]] = i;
@@ -1080,6 +1080,154 @@ static void testRoutingFx()
     }
 }
 /** A reverb that is not frozen must always die away after the notes stop, whatever its settings. */
+static void writeWav (const juce::File& f, const Buf& b, double sr)
+{
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> o (f.createOutputStream().release());
+    juce::WavAudioFormat w;
+    auto wr = w.createWriterFor (o, juce::AudioFormatWriterOptions {}.withSampleRate (sr).withNumChannels (b.getNumChannels()).withBitsPerSample (24));
+    wr->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+/** Features added for version 1.0. */
+static void testVersion1()
+{
+    std::cout << "Version 1.0 features" << std::endl;
+    {
+        // Serial routing must reach the voice: with engine 2 at zero level, engine 1 is only heard in parallel mode.
+        Rig r;
+        only (r, 0);
+        r.set ("e2_on", 1);
+        r.set ("e2_level", 0);
+        r.p.ensureResources();
+        r.on (0, 57);
+        auto a = r.run (0.6);
+        r.set ("route", 1);
+        auto b = r.run (0.6);
+        const float par = rms (a, 0.2, 0.6, r.sr), ser = rms (b, 0.3, 0.6, r.sr);
+        check (par > 0.01f && ser < par * 0.05f, "Serial routing is applied inside the voice", String (par, 4) + " parallel, " + String (ser, 5) + " serial");
+    }
+    {
+        Snapshot s;
+        for (int e = 0; e < 2; ++e)
+            s.set (P::e (e, P::On), 1);
+        s.set (P::send (0, 1), 0.9f);
+        s.set (P::send (1, 0), 0.8f);
+        const auto off = RoutingPlan::resolve (s.v.data(), 2, false), on = RoutingPlan::resolve (s.v.data(), 2, true);
+        check (off.rejected[1][0] && off.fb[1][0] == 0 && on.fb[1][0] > 0.7f && on.send[0][1] > 0.8f, "Engine feedback keeps the loop edge as a delayed connection");
+        Rig r;
+        only (r, 0);
+        r.set ("e2_on", 1);
+        r.set ("route", 2);
+        r.set ("route_fb", 1);
+        r.set ("send12", 1);
+        r.set ("send21", 1);
+        r.set ("e2_res", 1);
+        r.set ("e1_res", 1);
+        r.set ("e2_drive", 1);
+        r.p.ensureResources();
+        for (int n : { 36, 48, 55 })
+            r.on (0, n, 1);
+        auto b = r.run (6);
+        check (r.nonFinite == 0 && r.peak <= 1.0f && rms (b, 1, 6, r.sr) > 0.01f, "Feedback at full send and resonance stays bounded", "peak " + String (r.peak, 2));
+        r.at (0, Msg::allNotesOff (1));
+        r.run (3);
+        check (r.p.tele.voices == 0, "Feedback voices still end after release");
+    }
+    {
+        // LFO 1 in Note Loop mode as a square gate on the Organic level: each note starts silent for half a cycle.
+        Rig r;
+        r.set ("lfo1_shape", 4);
+        r.set ("lfo1_mode", 1);
+        r.set ("lfo1_rate", 1);
+        r.set ("e1_a", 0.001f);
+        r.p.setValue (P::mat (0, P::MxSrc), sLfo1);
+        r.p.setValue (P::mat (0, P::MxDst), (float)P::destForParam (P::e (0, P::Level)));
+        r.p.setValue (P::mat (0, P::MxAmt), -1);
+        r.on (0, 57);
+        r.on (0.5, 64);
+        auto b = r.run (1);
+        const float first = rms (b, 0.1, 0.4, r.sr), second = rms (b, 0.6, 0.9, r.sr);
+        check (first < 0.002f && second > 0.01f, "Note Loop LFO runs per voice", String (first, 4) + " then " + String (second, 4));
+    }
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ews_ir");
+        dir.createDirectory();
+        Buf ir (2, 48000);
+        Rng q (3);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 48000; ++i)
+                ir.setSample (c, i, q.bi() * std::exp (-(float)i / 7000.0f));
+        const auto f = dir.getChildFile ("room.wav");
+        writeWav (f, ir, 48000);
+        Rig r;
+        r.p.importIR (f);
+        r.set ("fx1_type", 19);
+        r.set ("fx1_mix", 1);
+        r.set ("fx1_p1", 1);
+        r.set ("ir_user", 1);
+        r.p.ensureResources();
+        r.on (0, 60);
+        r.off (0.2, 60);
+        auto b = r.run (1.5);
+        check (r.p.userIR.error.isEmpty() && r.nonFinite == 0 && rms (b, 0.5, 0.9, r.sr) > 1e-4f && rms (b, 1.3, 1.5, r.sr) < rms (b, 0.5, 0.9, r.sr),
+               "User impulse response is loaded and convolves", String (rms (b, 0.5, 0.9, r.sr), 5));
+        const auto st = r.p.saveState();
+        Rig z;
+        z.p.loadState (st);
+        check (z.p.userIR.name == "room" && z.p.userIR.error.isEmpty(), "Impulse file restored with the state");
+        dir.deleteRecursively();
+    }
+    {
+        Rig r;
+        r.set ("e1_sx_mode", 2);
+        r.set ("e1_sx_amt", 0);
+        r.set ("e1_sx_param", 0);
+        r.set ("e4_on", 1);
+        r.set ("limiter", 0);
+        r.p.ensureResources();
+        r.prep();
+        const int one = r.p.getLatencySamples();
+        r.set ("sx_mode", 2);
+        r.prep();
+        const int two = r.p.getLatencySamples();
+        r.set ("sx_mode", 0);
+        r.prep();
+        check (one == 2048 && two == 4096, "Engine and global spectral latencies add up", String (one) + " / " + String (two));
+        r.on (0, 57);
+        auto b = r.run (1);
+        Rig q;
+        q.set ("e4_on", 1);
+        q.set ("limiter", 0);
+        q.p.ensureResources();
+        q.on (0, 57);
+        auto c = q.run (1);
+        float d = 0;
+        for (int i = 15000; i < 40000; ++i)
+            d = std::max (d, std::fabs (b.getSample (0, i) - c.getSample (0, i - 2048)));
+        check (d < 0.01f, "Engine spectral bus stays aligned with the other engines", "error " + String (d, 5));
+    }
+    {
+        Rig r;
+        r.p.setValue (P::mat (0, P::MxSrc), sLfo1);
+        r.p.setValue (P::mat (0, P::MxDst), (float)P::destForParam (P::e (0, P::Cut)));
+        auto st = r.p.saveState();
+        st.getChildWithName ("Params").setProperty ("m1_dst", 3, nullptr); // as if saved by a version with other numbering
+        Rig z;
+        z.p.loadState (st);
+        check ((int)z.p.value (P::mat (0, P::MxDst)) == P::destForParam (P::e (0, P::Cut)), "Modulation destinations survive renumbering");
+    }
+    {
+        String bad;
+        for (auto& f : PresetManager::factory())
+        {
+            juce::StringArray u;
+            PresetManager::parse (f.body, &u);
+            if (! u.isEmpty())
+                bad << f.name << ": " << u.joinIntoString (" ") << "; ";
+        }
+        check (bad.isEmpty() && PresetManager::factory().size() >= 200, "Factory library: " + String ((int)PresetManager::factory().size()) + " presets, every token known", bad);
+    }
+}
 static void testDecay()
 {
     std::cout << "Reverb decay" << std::endl;
@@ -1452,7 +1600,7 @@ static void testGui()
                                    "Save pattern",
                                    "Load pattern",
                                    "Wavetable file",
-                                   "Render C3, 6 s + tail to WAV",
+                                   "Render C3, 6 s + tail to WAV", "Load impulse", "...",
                                    "Import",
                                    "Export",
                                    "User preset",
@@ -1639,8 +1787,10 @@ int main (int argc, char** argv)
         if (want ("tempo"))
             testTempo();
         if (want ("decay"))
-        testDecay();
-    if (want ("fx"))
+            testDecay();
+        if (want ("v1"))
+            testVersion1();
+        if (want ("fx"))
             testRoutingFx();
         if (want ("state"))
             testState();
