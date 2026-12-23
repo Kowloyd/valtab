@@ -55,7 +55,9 @@ jobs:
             Windows) Z=pluginval_Windows.zip; B=pluginval.exe ;;
             *) Z=pluginval_Linux.zip; B=pluginval ;;
           esac
-          curl -sSLo pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$Z" && unzip -q pv.zip
+          curl -sSLo pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$Z"
+          python3 -m zipfile -e pv.zip . 2>/dev/null || python -m zipfile -e pv.zip .
+          chmod +x "$B" || true
           P="build/EWS4_artefacts/Release/VST3/EWS-4.vst3"
           if [ "${{ runner.os }}" = "Linux" ]; then xvfb-run -a ./$B --strictness-level 7 --validate-in-process --validate "$P"; else ./$B --strictness-level 7 --validate-in-process --validate "$P"; fi
       - name: Import signing certificate (macOS, only if the secret exists)
