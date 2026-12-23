@@ -17,6 +17,7 @@ private:
     std::vector<float> dryL, dryR, mag[2], phase[2], tmp;
     int dw = 0, frames = 0, lastMode = 0;
     bool captured = false;
+    int grown = 0;
     Rng rng { 17 };
     float fadeIn = 0;
 };

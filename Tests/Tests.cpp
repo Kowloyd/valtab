@@ -1067,6 +1067,14 @@ static void testRoutingFx()
         r.off (0.6, 57);
         auto b = r.run (4);
         check (rms (b, 3, 4, r.sr) > 0.005f, "Spectral freeze sustains after the note ends");
+        Rig s;
+        s.set ("sx_mode", 1);
+        s.set ("sx_amt", 1);
+        s.set ("e1_a", 0.3f);
+        s.on (0, 57);
+        s.off (0.8, 57);
+        auto c = s.run (3);
+        check (rms (c, 2, 3, s.sr) > 0.01f, "Freeze at full amount holds a slow attack, not its silent start", String (rms (c, 2, 3, s.sr), 4));
     }
     {
         Rig r;

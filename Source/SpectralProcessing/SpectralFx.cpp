@@ -20,6 +20,7 @@ void SpectralFx::reset()
     for (auto& m : mag)
         std::fill (m.begin(), m.end(), 0.0f);
     captured = false;
+    grown = 0;
     fadeIn = 0;
 }
 void SpectralFx::process (int mode, float amt, float param, float mix, double sr, float* L, float* R, int n)
@@ -34,6 +35,7 @@ void SpectralFx::process (int mode, float amt, float param, float mix, double sr
     if (mode != lastMode)
     {
         captured = false;
+        grown = 0;
         lastMode = mode;
     }
     float dl[kTick], dr[kTick];
@@ -71,11 +73,15 @@ void SpectralFx::frame (int mode, float amt, float prm, double sr, Cx* l, Cx* r)
         case 1: // Freeze: holds a magnitude snapshot, advances phases; amount = hold strength, character = drift
         {
             const float hold = amt > 0.98f ? 1.0f : 1 - std::pow (1 - amt, 2.0f) * 0.5f;
+            // For about 0.4 s after the first sound the snapshot keeps the loudest value per bin, so a slow attack is not frozen silent.
+            const bool growing = captured && grown < 40;
             for (int k = 0; k < B; ++k)
             {
                 const float a = std::abs (x[k]);
                 m[(size_t)k] =
-                    (! captured && energy > 1e-3f) ? a : (a > m[(size_t)k] && amt < 0.98f ? a : lerp (a, m[(size_t)k], hold));
+                    (! captured && energy > 1e-3f) ? a
+                    : growing                      ? std::max (a, m[(size_t)k])
+                                                   : (a > m[(size_t)k] && amt < 0.98f ? a : lerp (a, m[(size_t)k], hold));
                 ph[(size_t)k] += 0.25f * (float)k + prm * 0.08f * rng.bi();
                 ph[(size_t)k] -= std::floor (ph[(size_t)k]);
                 x[k] = Cx (sin01 (ph[(size_t)k] + 0.25f), sin01 (ph[(size_t)k])) * m[(size_t)k];
@@ -220,5 +226,9 @@ void SpectralFx::frame (int mode, float amt, float prm, double sr, Cx* l, Cx* r)
         x[B - 1] = x[B - 1].real();
     }
     if (energy > 1e-3f)
+    {
+        if (captured && grown < 40)
+            ++grown;
         captured = true;
+    }
 }
