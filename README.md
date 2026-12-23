@@ -29,7 +29,7 @@ Testovi: `ctest --test-dir build -C Release --output-on-failure`
 
 Instaleri: u **Actions > Build EWS-4 > Run workflow** ostavite uključeno "Also build installers". Detalji i potpisivanje su u `Documentation/IZVJESTAJ.md`.
 
-**Status:** verzija 1.0.0 još nije kompajlirana. Pogledajte `Documentation/IZVJESTAJ.md`.
+**Status:** Windows build verzije 1.0.0 je kompajliran i prošao je sve testove i pluginval. macOS i Linux build verzije 1.0.0 nisu pokretani. Detalji su u `Documentation/IZVJESTAJ.md`.
 
 ## Prvi koraci
 - Desni klik na bilo koji knob: **Modulate with**, **MIDI Learn**, **Reset**.

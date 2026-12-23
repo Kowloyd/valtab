@@ -1,11 +1,12 @@
 # Izvještaj o razvoju, verzija 1.0.0
 
-Sve faze iz specifikacije su implementirane u kodu. Ostaje da se kod prvi put kompajlira na macOS-u i Windowsu i da se plugin isproba u DAW-u (`Documentation/DAW_TEST.md`).
+Sve faze iz specifikacije su implementirane. Windows build je kompajliran i provjeren; ostaju macOS build i test u DAW-u (`Documentation/DAW_TEST.md`).
 
-## Važno: šta je provjereno u ovoj verziji
-- **Verzija 0.2** (kod sa prvog slanja na GitHub) kompajlirana je lokalno na Linuxu, a u GitHub Actions na Windowsu i Linuxu. Svi automatski testovi su prošli. macOS build nikad nije završen.
-- **Verzija 1.0.0** nije kompajlirana ni testirana: izmjene su napisane i ručno pregledane, bez pokretanja kompajlera, na zahtjev da se build ne pokreće.
-  Prvi build može prijaviti greške u kompajliranju. Novi testovi za funkcije iz ove verzije postoje (`Tests/Tests.cpp`, grupa `v1`), ali nisu pokrenuti.
+## Šta je provjereno u ovoj verziji
+- **Windows x64 (GitHub Actions, 23. 12. 2026):** kompajlirano bez grešaka; svi automatski testovi prolaze; pluginval na nivou strogosti 7 (od 10) prijavljuje SUCCESS za svih 26 grupa provjera; Windows instaler `EWS-4-1.0.0-Windows-x64.exe` je napravljen.
+- **macOS i Linux:** verzija 1.0.0 nije kompajlirana. (Verzija 0.2 jeste na Linuxu.)
+- **DAW:** nije testirano. Lista za provjeru je u `Documentation/DAW_TEST.md`.
+- Windows build je pronašao jednu grešku, i ona je ispravljena: Spectral Freeze na punom intenzitetu je zamrzavao tihi početak note.
 
 ## Novo u 1.0.0
 | Oblast | Šta je urađeno |
@@ -18,6 +19,7 @@ Sve faze iz specifikacije su implementirane u kodu. Ostaje da se kod prvi put ko
 | Preseti efekata | Dugme `...` na svakom slotu: Subtle, Medium, Extreme, kopiranje, lijepljenje i korisnički preseti (`.ewsfx`). |
 | Wavetable editor | *Spread 0/4/16/64*: crtani potez mijenja i susjedne frejmove, sa mekim prelazom. |
 | Fabrička biblioteka | 237 preseta u 16 kategorija: 24 ručno napravljena, 21 sloj iz demo kompozicija i 192 iz šablona po kategoriji (`Tools/make_presets.py`). |
+| Spectral Freeze | Na punom intenzitetu snimak spektra još oko 0.4 s prati najglasniji dio note, pa spora ataka više nije zamrznuta kao tišina. |
 | Stanje | Modulacione destinacije se čuvaju i po ID-u parametra, pa projekti ostaju ispravni kad buduće verzije dodaju parametre. |
 | Distribucija | macOS `.pkg` sa potpisivanjem i notarizacijom, Windows Inno Setup instaler, Linux `.tar.gz`. Uz to provjera pluginval-om u GitHub Actions. Sve se pokreće samo ručno. |
 
