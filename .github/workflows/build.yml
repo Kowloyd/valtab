@@ -3,6 +3,11 @@ name: Build EWS-4
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: "Platform to build"
+        type: choice
+        options: [all, windows, macos, linux]
+        default: all
       package:
         description: "Also build installers"
         type: boolean
@@ -16,10 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-latest, name: macOS-universal }
-          - { os: windows-2022, name: Windows-x64 }
-          - { os: ubuntu-24.04, name: Linux-x64 }
+        include: ${{ fromJSON(inputs.platform == 'windows' && '[{"os":"windows-2022","name":"Windows-x64"}]' || inputs.platform == 'macos' && '[{"os":"macos-latest","name":"macOS-universal"}]' || inputs.platform == 'linux' && '[{"os":"ubuntu-24.04","name":"Linux-x64"}]' || '[{"os":"macos-latest","name":"macOS-universal"},{"os":"windows-2022","name":"Windows-x64"},{"os":"ubuntu-24.04","name":"Linux-x64"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       VERSION: "1.0.0"
